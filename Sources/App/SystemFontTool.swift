@@ -506,6 +506,8 @@ struct SystemFontTool: View {
 
     @State private var target: SystemFontTarget = .regular
     @State private var showingImporter = false
+    @State private var showingCustomFontPicker = false
+    @AppStorage("facet.font.customReplacePath") private var customReplacePath = ""
     @State private var showingRepoSheet = false
     @State private var feedback: ToolOperationFeedback?
     @State private var isApplying = false
@@ -664,6 +666,40 @@ struct SystemFontTool: View {
                     Text(L("Each row renders the preview text in that font. Select a target above, then tap Apply on any font. Swipe left to delete."))
                 }
 
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                            .foregroundStyle(.secondary)
+                        TextField("/System/Library/Fonts/Core/SFUIRounded.ttf",
+                                  text: $customReplacePath)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.footnote.monospaced())
+                        if !customReplacePath.isEmpty {
+                            Button { customReplacePath = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let size = customTargetSize {
+                        Text(String(format: L("Target file: %@ · original %@"),
+                                    (customReplacePath as NSString).lastPathComponent,
+                                    ByteCountFormatter.string(fromByteCount: size, countStyle: .file)))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        showingCustomFontPicker = true
+                    } label: {
+                        Label(L("Pick a font and replace this path"), systemImage: "arrow.left.arrow.right")
+                    }
+                    .disabled(isBusy || !customPathIsValidTarget)
+                } header: {
+                    Text(L("Custom Path Replacement (Advanced)"))
+                } footer: {
+                    Text(L("Replace the font at any system path with a font you pick — the bytes are written as-is, so pick a complete font that fits. The replacement cannot exceed the original file size. Reverts after reboot."))
+                }
+
                 ForEach(catalog.repos) { repo in
                     Section {
                         if repo.isLoading {
@@ -753,13 +789,13 @@ struct SystemFontTool: View {
                 refreshTargetSizes()
             }
         }
-        .fileImporter(
-            isPresented: $showingImporter,
-            allowedContentTypes: Self.fontTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
+        .sheet(isPresented: $showingImporter) {
+            // asCopy picker: iOS copies the chosen files into a container Facet
+            // owns, so their bytes are readable without a security-scoped
+            // bookmark. The plain SwiftUI `.fileImporter` greys out non-owned
+            // font files and its security-scoped copy fails for them.
+            FontCopyDocumentPicker(types: Self.fontTypes) { urls in
+                showingImporter = false
                 guard !urls.isEmpty else { return }
                 var ok = 0
                 var lastError: String?
@@ -768,6 +804,12 @@ struct SystemFontTool: View {
                     catch { lastError = error.localizedDescription }
                 }
                 if ok > 0 {
+                    // Auto-select the matching target so a Chinese font doesn't
+                    // land on the small English (SFUI) slot and look "too large".
+                    if let first = urls.first, let data = try? Data(contentsOf: first),
+                       let detected = Self.detectTarget(fromData: data) {
+                        target = detected
+                    }
                     feedback = ToolOperationFeedback(
                         kind: .info,
                         title: urls.count == 1
@@ -780,13 +822,16 @@ struct SystemFontTool: View {
                         title: L("Could not import font"),
                         detail: lastError)
                 }
-            case .failure(let error):
-                feedback = ToolOperationFeedback(
-                    kind: .error,
-                    title: L("Could not import font"),
-                    detail: error.localizedDescription
-                )
             }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showingCustomFontPicker) {
+            FontCopyDocumentPicker(types: Self.fontTypes) { urls in
+                showingCustomFontPicker = false
+                guard let url = urls.first else { return }
+                Task { await applyRawToCustomPath(url: url) }
+            }
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showingRepoSheet) {
             FontRepoManagerSheet(catalog: catalog)
@@ -812,6 +857,100 @@ struct SystemFontTool: View {
     nonisolated private static func targetFileSize(_ target: SystemFontTarget) -> Int64 {
         var st = stat()
         return stat(target.systemPath, &st) == 0 ? Int64(st.st_size) : 0
+    }
+
+    private static func fileSize(atPath path: String) -> Int64 {
+        var st = stat()
+        return stat(path, &st) == 0 ? Int64(st.st_size) : 0
+    }
+
+    /// Pick the target an imported font actually fits, so users don't land on
+    /// English (SFUI) with a Chinese font and see a misleading "too large".
+    /// A PingFang / CJK font belongs in the Chinese slot (the only one large
+    /// enough); SFUI / Latin-only fonts belong in Regular.
+    nonisolated private static func detectTarget(fromData data: Data) -> SystemFontTarget? {
+        let ps = (SystemFontPorter.postScriptName(data) ?? "").lowercased()
+        if ps.contains("pingfang") { return .chinese }
+        if ps.contains("sfui") || ps.contains("sfpro") || ps.contains("sf-pro") || ps.contains(".sf") {
+            return .regular
+        }
+        if let coverage = SystemFontPorter.coverage(data), coverage.cjkSampleMissing == 0 {
+            return .chinese
+        }
+        return .regular
+    }
+
+    /// A custom replacement target is valid when the user typed an absolute path
+    /// to an existing, non-empty file (an existing system font to overwrite).
+    private var customPathIsValidTarget: Bool {
+        let p = customReplacePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return p.hasPrefix("/") && Self.fileSize(atPath: p) > 0
+    }
+
+    private var customTargetSize: Int64? {
+        let p = customReplacePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard p.hasPrefix("/") else { return nil }
+        let size = Self.fileSize(atPath: p)
+        return size > 0 ? size : nil
+    }
+
+    /// Raw-replace the font at a user-specified system path with the picked
+    /// font. No per-target metric/name rewriting: the bytes are written as-is,
+    /// so the user must pick a complete, fitting font. Size-validated against
+    /// the original (in-place writes cannot grow the file).
+    private func applyRawToCustomPath(url: URL) async {
+        let path = customReplacePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard path.hasPrefix("/") else { return }
+        guard !isBusy else { return }
+        guard krwAccess.isActive else {
+            krwAccess.activate()
+            feedback = ToolOperationFeedback(
+                kind: .warning,
+                title: L("System access is still starting"),
+                detail: L("Activating system file access; try again when it is active."))
+            return
+        }
+        let original = Self.fileSize(atPath: path)
+        guard original > 0 else {
+            feedback = ToolOperationFeedback(
+                kind: .error,
+                title: L("Could not import font"),
+                detail: String(format: L("No file exists at %@."), path))
+            return
+        }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            feedback = ToolOperationFeedback(
+                kind: .error, title: L("Could not read font file"),
+                technicalDetails: url.lastPathComponent)
+            return
+        }
+        guard Int64(data.count) <= original else {
+            feedback = ToolOperationFeedback(
+                kind: .error,
+                title: L("Replacement is too large"),
+                detail: String(format: L("The chosen font (%@) is larger than the original (%@) and cannot be written in place."),
+                               ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file),
+                               ByteCountFormatter.string(fromByteCount: original, countStyle: .file)))
+            return
+        }
+
+        isApplying = true
+        progressTitle = String(format: L("Applying %@…"), url.lastPathComponent)
+        defer { isApplying = false; progressTitle = ""; progressSubtitle = nil }
+
+        let result = await registry.stageOrWriteAsync(
+            data: data, targetPath: path, label: "font:custom")
+        if result.ok {
+            feedback = ToolOperationFeedback(
+                kind: .info,
+                title: String(format: L("Replaced %@"), (path as NSString).lastPathComponent),
+                detail: L("Refresh SpringBoard or reboot to see the change."))
+            needsSpringBoardRefresh = true
+        } else {
+            feedback = ToolOperationFeedback(
+                kind: .error, title: L("Could not apply font"),
+                technicalDetails: result.message)
+        }
     }
 
     private enum FontFitEvaluation {
@@ -1446,6 +1585,47 @@ private struct FontRepoManagerSheet: View {
                 }
                 Button(L("Cancel"), role: .cancel) {}
             }
+        }
+    }
+}
+
+// MARK: - asCopy document picker (multi-select, for font import)
+
+/// Multi-select `UIDocumentPickerViewController` in copy mode. `asCopy: true`
+/// makes iOS copy each chosen file into a container Facet owns, so the bytes are
+/// readable without a security-scoped bookmark — the plain SwiftUI
+/// `.fileImporter` leaves non-owned font files unselectable (greyed out) and its
+/// security-scoped copy fails for them.
+private struct FontCopyDocumentPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let onPick: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.shouldShowFileExtensions = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onPick: ([URL]) -> Void
+        private var done = false
+        init(onPick: @escaping ([URL]) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard !done else { return }
+            done = true
+            onPick(urls)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            guard !done else { return }
+            done = true
+            onPick([])
         }
     }
 }

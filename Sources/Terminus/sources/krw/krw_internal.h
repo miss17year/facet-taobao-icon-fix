@@ -204,6 +204,8 @@ typedef struct {
 - (BOOL)isBulkReadSessionActive;
 - (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout
                               error:(NSError **)error;
+- (BOOL)releaseTransientLoadResult:(KRWModelLoadResult *)result
+                             error:(NSError **)error;
 
 @end
 

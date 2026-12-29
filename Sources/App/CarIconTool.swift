@@ -14,6 +14,10 @@ import UIKit
 
 struct CarIconTool: View {
     @ObservedObject private var krwAccess = KRWAccessManager.shared
+    @EnvironmentObject private var model: AppModel
+    // Set whenever an icon is applied/restored without respringing, so the user
+    // can change several icons and reload them all with a single respring.
+    @AppStorage("facet.caricon.pendingRespring") private var pendingRespring = false
 
     struct CarApp: Identifiable {
         let bundleID: String, name: String, hasCar: Bool
@@ -36,6 +40,20 @@ struct CarIconTool: View {
     var body: some View {
         KRWAccessGate {
             List {
+                if pendingRespring {
+                    Section {
+                        Button {
+                            pendingRespring = false
+                            model.respring()
+                        } label: {
+                            Label(L("Refresh Home Screen now (one respring)"),
+                                  systemImage: "arrow.clockwise.circle.fill")
+                                .font(.headline)
+                        }
+                    } footer: {
+                        Text(L("You changed one or more icons. They are already saved — refresh once to reload them all at the same time."))
+                    }
+                }
                 Section {
                     if !appsLoaded {
                         HStack { ProgressView(); Text(L("Loading installed apps…")).foregroundStyle(.secondary) }
@@ -95,6 +113,7 @@ struct CarIconDetailView: View {
     let appName: String
 
     @EnvironmentObject private var model: AppModel
+    @AppStorage("facet.caricon.pendingRespring") private var pendingRespring = false
     @State private var lightItem: PhotosPickerItem?
     @State private var lightImage: UIImage?
     @State private var darkItem: PhotosPickerItem?
@@ -138,7 +157,7 @@ struct CarIconDetailView: View {
                 }
                 .disabled(busy || (lightImage == nil && darkImage == nil) || (iconInfo?.isEmpty ?? false))
             } footer: {
-                Text(L("Set a light and/or dark icon. The images are rebuilt into the app's Assets.car (a separate dark variant is synthesized even if the app ships none). A backup is saved first; use Restore to revert."))
+                Text(L("Set a light and/or dark icon, then tap Apply — it saves to this app without respringing. Change as many apps as you want, then refresh once from the list to reload them all. A backup is saved first; use Restore to revert."))
             }
 
             Section {
@@ -213,15 +232,23 @@ struct CarIconDetailView: View {
             let result = await Task.detached(priority: .userInitiated) {
                 CarIconApply.apply(bundleID: bid, light: light, dark: dark)
             }.value
-            feedback = result
             busy = false
             if result.kind == .success || result.kind == .warning {
                 // Persist the chosen images so the slots still show them next time.
                 CarIconApply.saveApplied(bid, light: lightUI, dark: darkUI)
             }
-            // Chain into the SAME SpringBoard respring the home page uses (parks the
-            // carrier then SIGKILLs/NeoSprings), so the icon actually reloads.
-            if result.kind == .success { model.respring() }
+            // The car is already written to disk here. Don't respring per icon —
+            // flag a pending refresh so the user can change several icons and
+            // reload them all with a single respring from the list page.
+            if result.kind == .success {
+                pendingRespring = true
+                feedback = ToolOperationFeedback(
+                    kind: .success,
+                    title: L("Icon saved"),
+                    detail: L("Change more icons if you like, then go back and tap “Refresh Home Screen” to apply them all with a single respring."))
+            } else {
+                feedback = result
+            }
         }
     }
 
@@ -233,6 +260,7 @@ struct CarIconDetailView: View {
                 FacetCarIconInvalidateIconCache(bid)
             }.value
             busy = false
+            pendingRespring = false   // this respring reloads every pending change
             model.respring()   // same respring as the home page
         }
     }
@@ -248,7 +276,7 @@ struct CarIconDetailView: View {
             busy = false
             if result.kind == .success {
                 lightImage = nil; darkImage = nil   // slots reflect the reverted state
-                model.respring()
+                pendingRespring = true              // batch with other changes
             }
         }
     }

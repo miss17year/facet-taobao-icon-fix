@@ -268,12 +268,19 @@ static BOOL RCResolveTaskAndThread(RCDemoLayout *layout, NSString **error)
     layout->thread_options = 0xc8;
     layout->thread_machine_flags = 0x100;
     layout->thread_machine_kstackptr = 0x150;
-    layout->thread_rop_pid = layout->kernel_va_bits == 42 ? 0x1d0 : 0;
-    layout->thread_jop_pid = layout->thread_rop_pid ?
-        layout->thread_rop_pid + 8 : 0;
+    // The PAC key slots are present on both the 39-bit (A18/24A446) and
+    // 42-bit layouts. The previous 39-bit zeroes were what kept Facet's Duo
+    // RemoteCall gated off on iPhone17,1 even though the rest of the layout
+    // (including the 39-bit pointer canonicalizers in duo_milestone.m) is
+    // already present.
+    layout->thread_rop_pid = 0x1d0;
+    layout->thread_jop_pid = 0x1d8;
     layout->arm_kernel_saved_state_sp = 0x60;
-    layout->target = layout->kernel_va_bits == 42 ?
-        RCDemoTargetDuo : RCDemoTargetLegacy;
+    // Facet's SpringBoard backend uses the Duo RemoteCall implementation for
+    // both VA widths. On 39-bit classic kernels the layout is still a real
+    // Duo layout (socket carrier, derived offsets); it is not the legacy
+    // 24B156 code path used by older upstream Demo builds.
+    layout->target = RCDemoTargetDuo;
     return YES;
 }
 

@@ -1470,3 +1470,17 @@
 "Icon cache refreshed" = "已刷新圖示快取";
 "Respringing…" = "正在登出桌面…";
 "This app uses an iOS 26 layered (Liquid Glass) icon. Replacing it may not fully take effect — support is not guaranteed." = "此 App 是 iOS 26 分層（液態玻璃）圖示，替換可能不完全生效——不保證支援。";
+"Custom Path Replacement (Advanced)" = "自訂路徑替換（進階）";
+"Pick a font and replace this path" = "選擇字型並替換此路徑";
+"Replace the font at any system path with a font you pick — the bytes are written as-is, so pick a complete font that fits. The replacement cannot exceed the original file size. Reverts after reboot." = "用你選的字型替換任意系統路徑上的字型——按原始位元組寫入，所以請選一個體積放得下的完整字型。替換檔案不能超過原檔案大小。重開機後還原。";
+"Target file: %@ · original %@" = "目標檔案：%@ · 原始 %@";
+"No file exists at %@." = "%@ 不存在檔案。";
+"Replacement is too large" = "替換字型過大";
+"The chosen font (%@) is larger than the original (%@) and cannot be written in place." = "所選字型（%@）比原檔案（%@）大，無法原地寫入。";
+"Replaced %@" = "已替換 %@";
+"Refresh SpringBoard or reboot to see the change." = "重新整理 SpringBoard 或重新開機即可看到變更。";
+"Refresh Home Screen now (one respring)" = "立即重新整理主畫面（登出一次）";
+"You changed one or more icons. They are already saved — refresh once to reload them all at the same time." = "你改了一個或多個圖示，變更已儲存——重新整理一次即可同時重新載入全部。";
+"Icon saved" = "圖示已儲存";
+"Change more icons if you like, then go back and tap “Refresh Home Screen” to apply them all with a single respring." = "可以繼續改其它圖示，全部改完後回上一頁點「立即重新整理主畫面」一次性生效（只登出一次）。";
+"Set a light and/or dark icon, then tap Apply — it saves to this app without respringing. Change as many apps as you want, then refresh once from the list to reload them all. A backup is saved first; use Restore to revert." = "設定淺色和/或深色圖示後點「套用圖示」——只儲存到這個 App，不登出。想改多少個 App 都行，改完在列表頁重新整理一次即可全部生效。會先自動備份，可用「還原」復原。";

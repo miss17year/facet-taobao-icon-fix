@@ -235,7 +235,7 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
         case 9:
             // S9 has native one-map and two-map model sets. Geometry chooses
             // the zero graph, while both read graphs use the same S9 model.
-            configured.transientZeroWrite = redirectGeometry;
+            configured.transientZeroWrite = YES;
             configured.zeroMapCount = redirectGeometry ? 2 : 1;
             read = &kReadS9;
             zero = redirectGeometry ? &kZeroRedirect : &kZeroS9;

@@ -686,6 +686,8 @@ static BOOL RelayBytesEqual(NSData *left, NSData *right,
             result.errorChain ?: @"none"] code:43 error:error];
     }
 
+    if (completedLoad &&
+        ![self releaseTransientLoadResult:result error:error]) return NO;
     if (value) *value = decoded;
     return YES;
 }

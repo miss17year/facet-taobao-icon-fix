@@ -2785,9 +2785,10 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
             @"RemoteCall requires a resolved Duo layout");
         return NO;
     }
-    // An arm64 slice can execute PACIA as a no-op on this device. Reject it
-    // before touching the target, even if a future carrier clears the gate.
-    if (!krw_duo_pac_self_test(NULL, error)) return NO;
+    // Duo RemoteCall unconditionally switches SpringBoard to NO_PTRAUTH
+    // (ARM_MACHINE_THREAD_DISABLE_USER_JOP) and requires canonical NO_PTRAUTH
+    // replies, so local PACIA is only needed for the optional signed preflight.
+    BOOL hasLocalPAC = krw_duo_pac_self_test(NULL, NULL);
     if (!krw_is_ready()) {
         if (error) *error = RCError(2, @"KRW is not initialized");
         return NO;
@@ -3075,9 +3076,11 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
             (uint64_t)getpidSlide, selfSharedCacheSlide]);
         goto cleanup;
     }
-    if (!RCPreparePACSigner(selfTask, targetRopKey, targetJopKey,
-                            &pacSigner, &operationError)) {
-        goto cleanup;
+    if (hasLocalPAC) {
+        if (!RCPreparePACSigner(selfTask, targetRopKey, targetJopKey,
+                                &pacSigner, &operationError)) {
+            goto cleanup;
+        }
     }
     pacSigner.localSharedCacheSlide = selfSharedCacheSlide;
     pacSigner.targetSharedCacheSlide = targetSharedCacheSlide;
@@ -3086,11 +3089,14 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
             &pacSigner, (uint64_t)(uintptr_t)getpidSymbol, YES,
             &targetGetpid, &operationError, @"getpid")) goto cleanup;
     RCLog(logger,
-          @"RC DUO PAC prepared thread=0x%016llx cooperative=1 self_slide=0x%08x target_slide=0x%08x target_getpid=0x%016llx",
-          pacSigner.kernelThread, selfSharedCacheSlide,
-          targetSharedCacheSlide, targetGetpid);
+          @"RC DUO PAC prepared thread=0x%016llx cooperative=%d has_local_pac=%d self_slide=0x%08x target_slide=0x%08x target_getpid=0x%016llx",
+          pacSigner.kernelThread, hasLocalPAC ? 1 : 0, hasLocalPAC ? 1 : 0,
+          selfSharedCacheSlide, targetSharedCacheSlide, targetGetpid);
     if ([NSProcessInfo.processInfo.arguments
             containsObject:@"--rc-worker-getpid-preflight"]) {
+        if (!hasLocalPAC && !krw_duo_pac_self_test(NULL, &operationError)) {
+            goto cleanup;
+        }
         uint64_t signedPC = 0, signedLR = 0;
         if (!RCExecutePACSigner(&pacSigner,
                 targetGetpid,

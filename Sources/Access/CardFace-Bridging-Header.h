@@ -10,3 +10,4 @@
 #import "FontPatcher.h"
 #import "FacetCarIcon.h"
 #import "FacetCarIconWriter.h"
+#import "IconImage.h"

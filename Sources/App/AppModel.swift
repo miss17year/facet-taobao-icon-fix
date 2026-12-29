@@ -91,7 +91,13 @@ final class AppModel: ObservableObject {
         FacetLog.shared.append("[app] signing: " + Hotd0g.signingSummary())
         if Hotd0g.bundleMismatch() {
             FacetLog.shared.append("[app] the signature application-identifier belongs to another app; siriactionsd will refuse XPC (4097)")
-            alertMessage = L("Signing / Bundle ID mismatch: the system helper rejected the XPC connection. Set the app's Bundle ID to match your certificate's App ID when signing, or install via SideStore / AltStore / LiveContainer / a wildcard certificate.")
+            // The Bundle ID / XPC warning only matters for the legacy hotd0g
+            // helper. The KRW (Terminus) backend writes directly and never
+            // opens that XPC connection, so the mismatch is irrelevant there —
+            // keep the log line but don't nag the user with the alert.
+            if !(ToolBackendRegistry.shared.backend is KRWSystemToolBackend) {
+                alertMessage = L("Signing / Bundle ID mismatch: the system helper rejected the XPC connection. Set the app's Bundle ID to match your certificate's App ID when signing, or install via SideStore / AltStore / LiveContainer / a wildcard certificate.")
+            }
         }
         await rescan(showSpinner: cards.isEmpty)
         await runSelfTestIfNeeded()

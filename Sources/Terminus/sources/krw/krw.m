@@ -1044,6 +1044,26 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     return [_transport drainPendingUnloadsWithTimeout:timeout error:error];
 }
 
+- (BOOL)releaseTransientLoadResult:(KRWModelLoadResult *)result
+                             error:(NSError **)error {
+    if (!result || result.programHandle == 0) return YES;
+    NSError *unloadError = nil;
+    if (![_transport acknowledgeObservedLoadResult:result error:&unloadError]) {
+        return [self fail:[NSString stringWithFormat:
+            @"completed carrier unload request failed: %@",
+            unloadError.localizedDescription ?: @"unknown"]
+                         code:44 error:error];
+    }
+    if (![_transport drainPendingUnloadsWithTimeout:5.0
+                                              error:&unloadError]) {
+        return [self fail:[NSString stringWithFormat:
+            @"completed carrier unload failed: %@",
+            unloadError.localizedDescription ?: @"unknown"]
+                         code:44 error:error];
+    }
+    return YES;
+}
+
 - (BOOL)endBulkSessionIfActiveWithError:(NSError **)error {
     // Socket setup and the demo can temporarily redirect the cache. Restore
     // both pointers before ANE stops or any carrier-owned resources close.

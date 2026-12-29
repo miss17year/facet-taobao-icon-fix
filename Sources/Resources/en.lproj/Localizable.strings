@@ -1230,3 +1230,17 @@
 "File access detail" = "File access detail";
 
 "Previous session log" = "Previous session log";
+"Custom Path Replacement (Advanced)" = "Custom Path Replacement (Advanced)";
+"Pick a font and replace this path" = "Pick a font and replace this path";
+"Replace the font at any system path with a font you pick — the bytes are written as-is, so pick a complete font that fits. The replacement cannot exceed the original file size. Reverts after reboot." = "Replace the font at any system path with a font you pick — the bytes are written as-is, so pick a complete font that fits. The replacement cannot exceed the original file size. Reverts after reboot.";
+"Target file: %@ · original %@" = "Target file: %@ · original %@";
+"No file exists at %@." = "No file exists at %@.";
+"Replacement is too large" = "Replacement is too large";
+"The chosen font (%@) is larger than the original (%@) and cannot be written in place." = "The chosen font (%@) is larger than the original (%@) and cannot be written in place.";
+"Replaced %@" = "Replaced %@";
+"Refresh SpringBoard or reboot to see the change." = "Refresh SpringBoard or reboot to see the change.";
+"Refresh Home Screen now (one respring)" = "Refresh Home Screen now (one respring)";
+"You changed one or more icons. They are already saved — refresh once to reload them all at the same time." = "You changed one or more icons. They are already saved — refresh once to reload them all at the same time.";
+"Icon saved" = "Icon saved";
+"Change more icons if you like, then go back and tap “Refresh Home Screen” to apply them all with a single respring." = "Change more icons if you like, then go back and tap “Refresh Home Screen” to apply them all with a single respring.";
+"Set a light and/or dark icon, then tap Apply — it saves to this app without respringing. Change as many apps as you want, then refresh once from the list to reload them all. A backup is saved first; use Restore to revert." = "Set a light and/or dark icon, then tap Apply — it saves to this app without respringing. Change as many apps as you want, then refresh once from the list to reload them all. A backup is saved first; use Restore to revert.";

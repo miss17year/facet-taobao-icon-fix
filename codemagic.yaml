@@ -1,9 +1,7 @@
 # Codemagic workflow: build an unsigned Facet IPA on cloud macOS.
-# Usage: codemagic.io -> add application -> miss17year/facet-taobao-icon-fix
-# -> Codemagic reads this file -> Start new build -> download the IPA in Artifacts.
 workflows:
   ios-unsigned:
-    name: Facet patched unsigned IPA
+    name: Facet 0.4.4 patched unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -24,8 +22,8 @@ workflows:
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
           cp -R "$CM_BUILD_DIR/build/Facet.app" "$CM_BUILD_DIR/ipa/Payload/"
           cd "$CM_BUILD_DIR/ipa"
-          zip -qr "$CM_BUILD_DIR/Facet-0.4.0-taobao-icon-patched-unsigned.ipa" Payload
-          ls -lh "$CM_BUILD_DIR/Facet-0.4.0-taobao-icon-patched-unsigned.ipa"
+          zip -qr "$CM_BUILD_DIR/Facet-0.4.4-taobao-icon-patched-unsigned.ipa" Payload
+          ls -lh "$CM_BUILD_DIR/Facet-0.4.4-taobao-icon-patched-unsigned.ipa"
 
     artifacts:
       - $CM_BUILD_DIR/*.ipa

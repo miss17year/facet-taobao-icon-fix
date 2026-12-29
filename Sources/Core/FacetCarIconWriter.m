@@ -7,6 +7,7 @@
 #import "FacetCarIconWriter.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <dlfcn.h>
+#import <math.h>
 
 static void (^gLog)(NSString *) = nil;
 static void WLog(NSString *fmt, ...) {
@@ -42,7 +43,8 @@ void FacetCarIconWriterSetLog(void (^_Nullable log)(NSString *)) { gLog = [log c
 - (bool)isVectorBased;
 - (bool)isInternalLink;
 - (CUIRenditionKey *)linkingToRendition;
-- (instancetype)initWithCSIData:(NSData *)csiData forKey:(const void *)keyList;
+- (nullable instancetype)initWithCSIData:(NSData *)csiData forKey:(const void *)keyList;
+- (nullable instancetype)initWithCSIData:(NSData *)csiData forKey:(const void *)keyList version:(unsigned int)version;
 - (CGRect)_destinationFrame;
 @property(nonatomic) long long type;
 @property(nonatomic) unsigned int subtype;
@@ -155,6 +157,33 @@ static NSData *BuildCSI(CUIThemeRendition *rend, CGImageRef newImage) {
     return [gen CSIRepresentationWithCompression:YES];
 }
 
+/// 用目标 key 的 CSI blob 重建一个 CUIThemeRendition。
+/// 不同 iOS 版本 CUIThemeRendition 暴露的初始化器不一样：iOS 27.0.1 上
+/// `initWithCSIData:forKey:` 已经不存在，直接发消息会 unrecognized selector 崩溃；
+/// 旧系统可能反过来只有两参数版本。这里先查实例方法表再调用，并在异常时返回 nil。
+static CUIThemeRendition *ReconstructRendition(Class rendClass, NSData *csi, const void *keyList) {
+    if (!rendClass || csi.length == 0 || !keyList) return nil;
+    BOOL has2 = [rendClass instancesRespondToSelector:@selector(initWithCSIData:forKey:)];
+    BOOL has3 = [rendClass instancesRespondToSelector:@selector(initWithCSIData:forKey:version:)];
+    if (!has2 && !has3) {
+        WLog(@"CUIThemeRendition: no usable initWithCSIData initializer (2-arg=%d 3-arg=%d)", has2, has3);
+        return nil;
+    }
+    CUIThemeRendition *real = nil;
+    @try {
+        if (has2) {
+            real = [[rendClass alloc] initWithCSIData:csi forKey:keyList];
+        } else {
+            real = [[rendClass alloc] initWithCSIData:csi forKey:keyList version:0];
+        }
+    } @catch (NSException *ex) {
+        WLog(@"CUIThemeRendition init exception: %@ %@", ex.name, ex.reason ?: @"");
+        real = nil;
+    }
+    if (!real) WLog(@"CUIThemeRendition init nil (2-arg=%d 3-arg=%d)", has2, has3);
+    return real;
+}
+
 /// internal-link 图标：link rendition 本身没有位图，真正的 CSI 在 linkingToRendition
 /// 指向的目标 key 上。做法对齐 AssetCatalogWrapper：按目标 rendition 的尺寸/元数据重建，
 /// 若 link 带 _destinationFrame 则保留目标位图其余区域、只在 link 矩形内换图。
@@ -174,7 +203,10 @@ static NSData *BuildCSIForInternalLink(CUIThemeRendition *link,
     if (!ctx) return nil;
 
     CGRect linkRect = [link _destinationFrame];
-    BOOL hasRect = !CGRectIsEmpty(linkRect) && linkRect.size.width >= 1 && linkRect.size.height >= 1;
+    BOOL rectFinite = isfinite(linkRect.origin.x) && isfinite(linkRect.origin.y)
+        && isfinite(linkRect.size.width) && isfinite(linkRect.size.height);
+    BOOL hasRect = rectFinite && !CGRectIsNull(linkRect) && !CGRectIsInfinite(linkRect)
+        && linkRect.size.width >= 1 && linkRect.size.height >= 1;
     if (hasRect) {
         CGImageRef base = [real unslicedImage];
         if (base) CGContextDrawImage(ctx, CGRectMake(0, 0, size.width, size.height), base);
@@ -315,10 +347,10 @@ NSString *FacetCarIconBuildPatched2(NSString *carPath, CGImageRef lightImage, CG
             if ([rend isInternalLink]) {           // 内链图标：位图在 link 目标 key 上
                 nInternal++;
                 CUIRenditionKey *linked = [rend linkingToRendition];
-                NSData *linkedKeyData = linked ? [themeStore convertRenditionKeyToKeyData:[linked keyList]] : nil;
+                const void *linkedKeyList = linked ? [linked keyList] : NULL;
+                NSData *linkedKeyData = linkedKeyList ? [themeStore convertRenditionKeyToKeyData:linkedKeyList] : nil;
                 NSData *linkedCSI = linkedKeyData.length ? [keyStore assetForKey:linkedKeyData] : nil;
-                CUIThemeRendition *real = (linkedCSI.length && rendClass)
-                    ? [[rendClass alloc] initWithCSIData:linkedCSI forKey:[linked keyList]] : nil;
+                CUIThemeRendition *real = ReconstructRendition(rendClass, linkedCSI, linkedKeyList);
                 if (!real) { WLog(@"internal-link target missing: %@", [rend name]); continue; }
                 csi = BuildCSIForInternalLink(rend, real, img);
                 targetKey = linked;

@@ -26,6 +26,8 @@ void FacetCarIconWriterSetLog(void (^_Nullable log)(NSString *)) { gLog = [log c
 @property(nonatomic) long long themeElement;
 @property(nonatomic) long long themePart;
 @property(nonatomic) long long themeAppearance;
+@property(nonatomic) long long themeScale;
+@property(nonatomic) long long themeIdiom;
 @end
 
 @interface CUIThemeRendition : NSObject

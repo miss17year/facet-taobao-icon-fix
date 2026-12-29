@@ -185,11 +185,14 @@ static CUIThemeRendition *ReconstructRendition(Class rendClass, NSData *csi, con
 }
 
 /// internal-link 图标：link rendition 本身没有位图，真正的 CSI 在 linkingToRendition
-/// 指向的目标 key 上。做法对齐 AssetCatalogWrapper：按目标 rendition 的尺寸/元数据重建，
-/// 若 link 带 _destinationFrame 则保留目标位图其余区域、只在 link 矩形内换图。
-static NSData *BuildCSIForInternalLink(CUIThemeRendition *link,
-                                       CUIThemeRendition *real,
-                                       CGImageRef newImage) {
+/// 指向的目标 key 上。同一 target key 可能被同一套图标的多个尺寸共用（例如 AppIcon
+/// 2x 拼图里 58/80/114/120 的 link 全部指向同一个目标 key），所以这里接收同一个
+/// target key 下的全部 link 编辑：先把目标原图铺满，再逐个按各自的 _destinationFrame
+/// 清空并画入新图，最后只生成一次 CSI 写回。只取第一个 link 的话，只有首个尺寸
+/// 的区域会被替换，桌面实际使用的 180x180 等区域仍是原图。
+static NSData *BuildCSIForInternalLinks(CUIThemeRendition *primaryLink,
+                                        CUIThemeRendition *real,
+                                        NSArray<NSDictionary *> *edits) {
     CGSize size = [real unslicedSize];
     if (size.width < 1 || size.height < 1) return nil;
     short layout = (real.type == 0) ? (short)real.subtype : (short)real.type;
@@ -202,24 +205,36 @@ static NSData *BuildCSIForInternalLink(CUIThemeRendition *link,
     CGContextRef ctx = [wrapper bitmapContext];
     if (!ctx) return nil;
 
-    CGRect linkRect = [link _destinationFrame];
-    BOOL rectFinite = isfinite(linkRect.origin.x) && isfinite(linkRect.origin.y)
-        && isfinite(linkRect.size.width) && isfinite(linkRect.size.height);
-    BOOL hasRect = rectFinite && !CGRectIsNull(linkRect) && !CGRectIsInfinite(linkRect)
-        && linkRect.size.width >= 1 && linkRect.size.height >= 1;
-    if (hasRect) {
-        CGImageRef base = [real unslicedImage];
-        if (base) CGContextDrawImage(ctx, CGRectMake(0, 0, size.width, size.height), base);
-        CGContextClearRect(ctx, CGRectInset(linkRect, -2, -2));
-        CGContextDrawImage(ctx, linkRect, newImage);
-    } else {
-        CGContextClearRect(ctx, CGRectMake(0, 0, size.width, size.height));
-        CGContextDrawImage(ctx, CGRectMake(0, 0, size.width, size.height), newImage);
+    CGRect full = CGRectMake(0, 0, size.width, size.height);
+    CGImageRef base = [real unslicedImage];
+    if (base) CGContextDrawImage(ctx, full, base);
+    else CGContextClearRect(ctx, full);
+
+    NSUInteger applied = 0;
+    for (NSDictionary *edit in edits) {
+        CUIThemeRendition *link = edit[@"link"];
+        CGImageRef newImage = (CGImageRef)[edit[@"image"] pointerValue];
+        if (!link || !newImage) continue;
+        CGRect linkRect = [link _destinationFrame];
+        BOOL rectFinite = isfinite(linkRect.origin.x) && isfinite(linkRect.origin.y)
+            && isfinite(linkRect.size.width) && isfinite(linkRect.size.height);
+        BOOL hasRect = rectFinite && !CGRectIsNull(linkRect) && !CGRectIsInfinite(linkRect)
+            && linkRect.size.width >= 1 && linkRect.size.height >= 1;
+        if (hasRect) {
+            CGContextClearRect(ctx, CGRectInset(linkRect, -2, -2));
+            CGContextDrawImage(ctx, linkRect, newImage);
+        } else {
+            CGContextClearRect(ctx, full);
+            CGContextDrawImage(ctx, full, newImage);
+        }
+        applied++;
     }
+    if (applied == 0) return nil;
+
     [gen addBitmap:wrapper];
     @try { [gen addSliceRect:[real _destinationFrame]]; } @catch (__unused NSException *e) {}
     // prepareToEdit：把真实 rendition 的元数据抄到 generator（保证 scale!=0 等）。
-    gen.name = [real name] ?: [link name];
+    gen.name = [real name] ?: [primaryLink name];
     gen.blendMode = real.blendMode;
     gen.colorSpaceID = (short)[real colorSpaceID];
     gen.exifOrientation = real.exifOrientation;
@@ -326,6 +341,7 @@ NSString *FacetCarIconBuildPatched2(NSString *carPath, CGImageRef lightImage, CG
         BOOL anyDarkExisting = NO;
         NSMutableArray<CUINamedLookup *> *lightLookups = [NSMutableArray array];
         NSMutableSet<NSData *> *writtenKeys = [NSMutableSet set];
+        NSMutableDictionary<NSData *, NSMutableArray<NSDictionary *> *> *linkGroups = [NSMutableDictionary dictionary];
         NSInteger nInternal = 0, nCSIFail = 0, nKeyFail = 0, nSetFail = 0;
         Class rendClass = NSClassFromString(@"CUIThemeRendition");
 
@@ -342,23 +358,32 @@ NSString *FacetCarIconBuildPatched2(NSString *carPath, CGImageRef lightImage, CG
                  rend.type, rend.subtype, [rend isInternalLink]);
             if (!img) continue;  // 只替换"给了图"的那个外观
 
-            CUIRenditionKey *targetKey = lk.key;   // 默认写回 lookup 自己的 key
-            NSData *csi = nil;
-            if ([rend isInternalLink]) {           // 内链图标：位图在 link 目标 key 上
+            if ([rend isInternalLink]) {           // 内链图标：位图在 link 目标 key 上（可能多尺寸共用）
                 nInternal++;
                 CUIRenditionKey *linked = [rend linkingToRendition];
                 const void *linkedKeyList = linked ? [linked keyList] : NULL;
                 NSData *linkedKeyData = linkedKeyList ? [themeStore convertRenditionKeyToKeyData:linkedKeyList] : nil;
-                NSData *linkedCSI = linkedKeyData.length ? [keyStore assetForKey:linkedKeyData] : nil;
+                if (!linkedKeyData.length) { nKeyFail++; WLog(@"internal-link keyData nil: %@", [rend name]); continue; }
+                NSData *linkedCSI = [keyStore assetForKey:linkedKeyData];
                 CUIThemeRendition *real = ReconstructRendition(rendClass, linkedCSI, linkedKeyList);
                 if (!real) { WLog(@"internal-link target missing: %@", [rend name]); continue; }
-                csi = BuildCSIForInternalLink(rend, real, img);
-                targetKey = linked;
-            } else {
-                csi = BuildCSI(rend, img);
+                CGSize rsz = [real unslicedSize];
+                CGRect lr = [rend _destinationFrame];
+                WLog(@"  link %@ -> target=%@ size=%.0fx%.0f dst=(%.0f,%.0f %.0fx%.0f)",
+                     [rend name], [real name] ?: @"?", rsz.width, rsz.height,
+                     lr.origin.x, lr.origin.y, lr.size.width, lr.size.height);
+                NSMutableArray<NSDictionary *> *group = linkGroups[linkedKeyData];
+                if (!group) { group = [NSMutableArray array]; linkGroups[linkedKeyData] = group; }
+                [group addObject:@{ @"link": rend,
+                                    @"image": [NSValue valueWithPointer:img],
+                                    @"name": [rend name] ?: lk.name ?: @"AppIcon",
+                                    @"real": real }];
+                continue;
             }
+
+            NSData *csi = BuildCSI(rend, img);
             if (!csi.length) { nCSIFail++; WLog(@"BuildCSI nil for %@", [rend name]); continue; }
-            NSData *keyData = [themeStore convertRenditionKeyToKeyData:[targetKey keyList]];
+            NSData *keyData = [themeStore convertRenditionKeyToKeyData:[lk.key keyList]];
             if (!keyData.length) { nKeyFail++; WLog(@"keyData nil for %@", [rend name]); continue; }
             if ([writtenKeys containsObject:keyData]) {   // 多个 lookup 共享同一目标位图，避免重复写/互相覆盖
                 WLog(@"shared target key already written: %@", [rend name]); continue;
@@ -370,6 +395,32 @@ NSString *FacetCarIconBuildPatched2(NSString *carPath, CGImageRef lightImage, CG
                      [rend unslicedSize].width, [rend unslicedSize].height);
             } else {
                 nSetFail++; WLog(@"setAsset NO for %@", [rend name]);
+            }
+        }
+
+        // 同一个目标 key（例如同一套 AppIcon 的 2x 拼图）会被多个尺寸的 internal-link 共用。
+        // 把所有指向该 key 的 link 的矩形合到一张 CSI 里一次性写回，否则只会改到第一个尺寸。
+        for (NSData *keyData in linkGroups) {
+            NSArray<NSDictionary *> *group = linkGroups[keyData];
+            NSDictionary *first = group.firstObject;
+            CUIThemeRendition *real = first[@"real"];
+            CUIThemeRendition *primaryLink = first[@"link"];
+            NSData *csi = BuildCSIForInternalLinks(primaryLink, real, group);
+            if (!csi.length) {
+                nCSIFail += (NSInteger)group.count;
+                WLog(@"BuildCSI nil for internal-link sheet %@ (%lu links)", first[@"name"], (unsigned long)group.count);
+                continue;
+            }
+            if ([keyStore setAsset:csi forKey:keyData]) {
+                [writtenKeys addObject:keyData];
+                replaced += (NSInteger)group.count;
+                CGSize s = [real unslicedSize];
+                WLog(@"replaced internal-link sheet %.0fx%.0f with %lu link(s): %@",
+                     s.width, s.height, (unsigned long)group.count, [group valueForKey:@"name"]);
+            } else {
+                nSetFail += (NSInteger)group.count;
+                WLog(@"setAsset NO for internal-link sheet (%lu links): %@",
+                     (unsigned long)group.count, [group valueForKey:@"name"]);
             }
         }
 

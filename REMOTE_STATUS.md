@@ -1,0 +1,147 @@
+# Remote Facet status — 2026-12-29
+
+## Direction
+
+- The previous Facet-local Terminus/XPF integration was replaced with **upstream
+  Terminus** at commit `ab98ffe002422df52f26d3480f6e839ac982f51f`
+  (2026-12-28). Kernel layout, KASLR, exact-kernelcache parsing, ANE/socket
+  carrier selection, MTE pointer handling and teardown all come from upstream.
+- All lara runtime files, models, bridge code and `Terminus-lara.log`
+  diagnostics were removed. `FacetDynamicOffsets.*`, `target_profile.*` and
+  the static XPF archive were also removed from the app target and repository.
+- Facet's own process lookup uses Terminus's derived PID-hash descriptor and
+  live `proc_ro -> task` relationship. No per-device kernel address or profile
+  row is stored in Facet.
+- 42-bit targets keep the verified socket carrier; Facet skips the ANE bulk
+  session on socket targets and never reactivates ANE for file reads. Non-socket
+  targets use Terminus's public bulk-read session.
+- Initialize runs a real reversible read/write/restore proof inside Terminus's
+  reversible scratch span before reporting ready.
+
+## New feature integration
+
+- **SpringBoard RemoteCall** (`Sources/RemoteCall`, `RemoteCallTool.swift`):
+  vendored the upstream Terminus Duo RemoteCall engine and added an additive
+  generic operation callback (`krw_duo_perform_operation` / `RCDuoRemote*`).
+  The tool exposes `getpid`, status bar time format, hide icon labels, dock
+  columns, home screen grid, upside down, floating dock, grid app switcher,
+  UIKit debug overlay and performance HUD through the verified socket-only
+  session.
+- **Hidden SpringBoard plists** (`HiddenSpringBoardTool.swift`): with system
+  file access active, opens SpringBoard, Preferences, Managed Preferences,
+  SpringBoardHome, SpringBoard Cache and BackBoard directories in the file
+  browser, and provides hidden preference toggles for BackBoard, SpringBoard,
+  GlobalPreferences, Pasteboard, App Store and Notes.
+- **Material recipes** (`MaterialRecipeStore.swift`, `DesktopMaterialTool.swift`):
+  ported lara-f2's recipe editing behavior — preserve the original plist
+  structure, use CoreMaterial color-matrix filtering for normal surfaces and
+  plain tinting for Control Center background, and recognize both transparent
+  formats when reloading state.
+- All existing Facet tools remain in the target (fonts, desktop materials,
+  Liquid Glass, status bar, lock screen, icons, badges, Wallet, camera,
+  AirDrop, watch pairing, CarPlay, OTA, accent color, etc.).
+
+## Validation completed
+
+- Build: `** BUILD SUCCEEDED **`; executable is Mach-O arm64e (non-fat).
+- Unsigned IPA: `/Volumes/DATA/Facet/build/Facet-0.3.0.ipa`
+- Group-test copy: `/Volumes/DATA/Facet/build/Facet-0.3.0-group-test.ipa`
+- Offline iPhone19,7/24A446 test copy:
+  `/Volumes/DATA/Facet/build/Facet-0.3.0-group-test-offline.ipa`
+  (bundles the exact raw kernelcache so first-run download is skipped)
+- Build stamp: **`20261228T153747Z-9110862`**
+- Standard SHA-256:
+  **`7efe4af926265490244d225184e3f2f03f77183262ccab75d524365ff4e39f63`**
+- Offline iPhone19,7 SHA-256:
+  **`3b499e467ee1cd991d428380d33e9712692f07f162e2e035c91d835e752a06f4`**
+- All 12 Terminus template resources in the app bundle match the sizes and
+  SHA-256 values declared in `target.m`.
+- Host regression checks passed: passcode theme/import, Lock Screen archive,
+  keypad artwork/filesystem transactions, status bar archive, organizer prompt.
+- Package inspection finds no lara runtime/models, `FacetLara*` strings,
+  `Terminus-lara`, XPF, old target-profile files, or legacy `s2/s4/s5/s10`
+  templates. The app bundle contains the upstream Terminus carrier set.
+
+## Hardware validation boundary
+
+- No physical device was touched by the remote agent.
+- The user separately ran upstream Terminus `main-latest` on `iPhone19,7 /
+  24A446`: the main app reached `READY` with the socket carrier, and the
+  offline-kernelcache Demo completed RemoteCall successfully. That validates
+  the upstream Terminus stack on this device class, **not this exact Facet
+  build**.
+- This Facet build still needs volunteer/device validation for: Initialize +
+  reversible probe, background deinit, file/sandbox access, the new
+  RemoteCall actions, hidden plist reads/toggles, and the updated material
+  writer.
+- The standard IPA does not bundle a kernelcache and downloads it on first run,
+  like upstream Terminus. The offline iPhone19,7/24A446 test IPA bundles the
+  exact raw kernelcache in the app bundle.
+
+## Known limitations
+
+- The lara-f2 RemoteView action set was ported (including Floating Dock); the
+  large Cyanide Home/Status catalogs (Axon, Gravity, etc.) were not ported.
+- `hide icon labels` applies the SBIconView default-region swizzle; existing
+  labels may require a respring to redraw.
+- RemoteCall actions that are memory-only revert after SpringBoard restarts.
+- The additive generic RemoteCall helpers are local to Facet and have not been
+  submitted upstream.
+- Do not push to GitHub or publish releases from the remote environment.
+
+## APFS ownership primitive (`FacetKRWFileOwn*`)
+
+- Confirmed local lara `apfs.m` layout: `apfs_fsnode.ino=0x08`,
+  `uid=0x80`, `gid=0x84`, `mode=0x88`; `vnode.v_data=0xe0`.
+- Confirmed 24A446 profile offsets match FilzaJailed27's iOS 26/27 table:
+  `proc.p_fd=0xd0`, `fd_ofiles=0x28` (Facet uses combined `proc+0xf8`),
+  `fd_cdir=0x48` (combined `proc+0x118`), `fileproc.fp_glob=0x10`,
+  `fileglob.fg_data=0x38`, `vnode.v_data=0xe0`, `v_writecount=0xb0`,
+  `v_mount=0xd8`.
+- Added `FacetKRWFileOwnRead`, `FacetKRWFileOwnPath` and
+  `FacetKRWFileOwnTree` to `FacetKRWFile.h/.m`:
+  - resolves vnode via open() descriptor, chdir `fd_cdir`, or parent vnode
+    name-cache fallback;
+  - validates kernel inode/uid/gid/mode against `lstat()` before any write;
+  - writes the 8-byte uid/gid owner word through Terminus `krw_kwritebuf`
+    (no split 32-bit writes), verifies both kernel readback and `lstat()`;
+  - refuses symlinks, non-APFS/read-only volumes, protected roots, and
+    `_CodeSignature` / `SC_Info`;
+  - tree walker skips `_CodeSignature` / `SC_Info` and symlinks.
+- This is the DAC bypass primitive needed before wiring real app-bundle
+  `Assets.car` / loose PNG icon replacement; no bundle asset writer has been
+  enabled yet.
+
+## Socket carrier safe-state (arm/park)
+
+- `krw_socket.m` now parks the original six receive-queue words with byte
+  count zero at the end of socket setup and after every public socket
+  read/write exit (including failure/rollback paths). The fake M_EXT mbuf is
+  re-armed at operation entry and `_socket.armed` prevents duplicate toggling.
+- `_socket` retains `pageAlias` and `scratchAddress` for re-arming.
+- Nested read/write calls inside a write operation share the outer arm state;
+  standalone `krw_kwrite64_exact_noreadback` also wraps its store-chunk call.
+- Build succeeds (`** BUILD SUCCEEDED **`). No `iphone-cli` or connected device
+  was available in this session, so hardware arm→read→park→arm→write→park
+  validation remains for the device side.
+
+## Arm-hold read sessions and aned orphan cleanup
+
+- Added `krw_socket_arm_hold_begin()` / `krw_socket_arm_hold_end()` and
+  `_socket.armHoldDepth`: a held socket stays armed across multiple public
+  reads/writes and is parked when the outer hold ends.
+- `duo_milestone.m` `RCReadSessionBegin/End` now send a real read-session
+  request to the worker on socket targets; the worker holds the socket armed
+  for the whole read-dense RemoteCall section and parks on end/disconnect.
+  `RCDemoResolveTarget` is also wrapped in one hold.
+- Facet file setup, APFS `OwnRead` and `OwnOneUnsafe` use the hold API around
+  their read-heavy chains, reducing one-arm-per-8-byte-read behavior.
+- Added `FacetKRWFileCleanAnedOrphanCache`: scans
+  `/private/var/mobile/Library/Caches/com.apple.aned` and
+  `/private/var/tmp/com.apple.aned`, temporarily chowns directories to mobile
+  through the APFS ownership primitive, unlinks orphan `.hwx` files older
+  than five minutes, and restores directory ownership. `AnedCacheCleaner`
+  runs it after sandbox activation (6-hour gate, 30-minute periodic retry
+  timer).
+- Build succeeds (`** BUILD SUCCEEDED **`). Hardware validation of the new
+  arm-hold session and `.hwx` cleanup still requires the device side.

@@ -134,9 +134,13 @@
         return err(@"Server did not return a 200 status code!");
     }
 
-    // Check for range support
+    // Check for range support. Some CDNs (notably updates.cdn-apple.com for
+    // iOS 27 IPSWs) omit Accept-Ranges on HEAD responses even though Range
+    // GETs work and return 206. Only reject an explicit non-"bytes" value;
+    // actual range support is validated by the first range request in
+    // _fetchEndOfCentralDirectory (which requires a 206 response).
     NSString* range = [response valueForHTTPHeaderField:@"Accept-Ranges"];
-    if (![range isEqualToString:@"bytes"]) {
+    if (range.length > 0 && ![range isEqualToString:@"bytes"]) {
         log(@"Server does not support range requests!");
         return err(@"Server does not support range requests!");
     }
